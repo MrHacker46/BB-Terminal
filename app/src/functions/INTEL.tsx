@@ -12,20 +12,70 @@ import {
 } from "@/lib/signals";
 import { useWorkspace } from "@/store/workspaceStore";
 import { cn } from "@/lib/cn";
+import { QUERY_CONFIG } from "@/config/thresholds";
+import { ErrorBoundary } from "@/components/ui/ErrorBoundary";
+import { SignalRow, KV, NoDataBlock } from "@/components/signals/SignalComponents";
 
 export function INTEL({ symbol }: { symbol: string }) {
   const openTab = useWorkspace((s) => s.openTab);
 
   const [quoteQ, profileQ, metricsQ, consensusQ, newsQ, incomeQ] = useQueries({
     queries: [
-      { queryKey: ["quote", symbol], queryFn: () => fetchQuote(symbol), refetchInterval: 5000 },
-      { queryKey: ["profile", symbol], queryFn: () => fetchProfile(symbol) },
-      { queryKey: ["metrics", symbol], queryFn: () => fetchMetrics(symbol) },
-      { queryKey: ["consensus", symbol], queryFn: () => fetchConsensus(symbol) },
-      { queryKey: ["news", symbol], queryFn: () => fetchNewsCompany(symbol, 5) },
-      { queryKey: ["income", symbol], queryFn: () => fetchIncome(symbol) },
+      { 
+        queryKey: ["quote", symbol], 
+        queryFn: () => fetchQuote(symbol), 
+        staleTime: QUERY_CONFIG.staleTime.quote,
+        refetchInterval: QUERY_CONFIG.refetchInterval.quote,
+      },
+      { 
+        queryKey: ["profile", symbol], 
+        queryFn: () => fetchProfile(symbol),
+        staleTime: QUERY_CONFIG.staleTime.profile,
+      },
+      { 
+        queryKey: ["metrics", symbol], 
+        queryFn: () => fetchMetrics(symbol),
+        staleTime: QUERY_CONFIG.staleTime.metrics,
+      },
+      { 
+        queryKey: ["consensus", symbol], 
+        queryFn: () => fetchConsensus(symbol),
+        staleTime: QUERY_CONFIG.staleTime.consensus,
+      },
+      { 
+        queryKey: ["news", symbol], 
+        queryFn: () => fetchNewsCompany(symbol, 5),
+        staleTime: QUERY_CONFIG.staleTime.news,
+      },
+      { 
+        queryKey: ["income", symbol], 
+        queryFn: () => fetchIncome(symbol),
+        staleTime: QUERY_CONFIG.staleTime.income,
+      },
     ],
   });
+
+  // Handle loading state
+  const loading = quoteQ.isLoading || profileQ.isLoading || metricsQ.isLoading;
+  if (loading) {
+    return (
+      <div className="p-6 text-term-muted uppercase text-[11px] tracking-widest">
+        Loading intelligence for {symbol}…
+      </div>
+    );
+  }
+
+  // Handle error state
+  const error = quoteQ.error || profileQ.error || metricsQ.error;
+  if (error) {
+    return (
+      <ErrorBoundary>
+        <div className="p-6 text-term-red text-[12px]">
+          Error loading data: {(error as Error).message}
+        </div>
+      </ErrorBoundary>
+    );
+  }
 
   const q = quoteQ.data;
   const p = profileQ.data;
@@ -72,9 +122,6 @@ export function INTEL({ symbol }: { symbol: string }) {
 
   const allSignals = [...technicals, ...valuation, ...fundamentals, ...analyst, ...shareholder];
   const t = tally(allSignals);
-
-  const loading = quoteQ.isLoading || profileQ.isLoading || metricsQ.isLoading;
-  if (loading) return <div className="p-6 text-term-muted uppercase text-[11px] tracking-widest">Loading intelligence for {symbol}…</div>;
 
   // Detect empty/invalid symbol: no last_price AND no name = not a real equity
   const hasPrice = q?.last_price != null;
@@ -235,84 +282,6 @@ function SignalGroup({ title, signals }: { title: string; signals: Signal[] }) {
       </div>
       <div className="p-3 flex flex-col gap-2">
         {signals.map((s, i) => <SignalRow key={i} s={s} />)}
-      </div>
-    </div>
-  );
-}
-
-function SignalRow({ s }: { s: Signal }) {
-  return (
-    <div className="flex items-center gap-2">
-      <span className={cn("w-2 h-2 rounded-full shrink-0", levelDot(s.level))} />
-      <span className={cn(
-        "flex-1",
-        s.level === "bull" && "up",
-        s.level === "bear" && "down",
-        s.level === "neutral" && "text-term-text",
-        s.level === "na" && "text-term-muted",
-      )}>{s.label}</span>
-      {s.detail && <span className="num text-term-muted text-[11px]">{s.detail}</span>}
-    </div>
-  );
-}
-
-function KV({ k, v }: { k: string; v: React.ReactNode }) {
-  return (
-    <>
-      <div className="sub-header py-0.5">{k}</div>
-      <div className="num text-right py-0.5">{v}</div>
-    </>
-  );
-}
-
-function NoDataBlock({ symbol }: { symbol: string }) {
-  const openTab = useWorkspace((s) => s.openTab);
-  // Suggest similar tickers via SEC search
-  const sug = useQuery({
-    queryKey: ["intel-suggest", symbol],
-    queryFn: () => searchSymbols(symbol, 6),
-    staleTime: 60_000,
-  });
-  return (
-    <div className="p-8 flex flex-col items-start gap-4 max-w-2xl">
-      <div>
-        <div className="text-term-red text-[11px] uppercase tracking-[0.3em] font-bold">NO DATA</div>
-        <div className="text-term-heading text-xl mt-1">
-          <span className="text-term-amber font-bold num">{symbol}</span> returned no usable data.
-        </div>
-      </div>
-      <div className="text-term-text text-[12px] leading-relaxed">
-        This ticker may be: a mutual fund / OTC / delisted security, or simply a typo.
-        Yahoo Finance (the default provider) has no price, financials, or analyst coverage for it.
-      </div>
-
-      {sug.data && sug.data.length > 0 && (
-        <div className="w-full">
-          <div className="sub-header mb-2">Did you mean…</div>
-          <div className="flex flex-col border border-term-border">
-            {sug.data.map((r) => (
-              <button
-                key={r.cik || r.symbol}
-                onClick={() => openTab("INTEL", r.symbol)}
-                className="flex items-baseline gap-3 px-3 py-2 text-left hover:bg-term-amberSubtle border-b border-term-borderSoft last:border-0"
-              >
-                <span className="num text-term-amber font-bold w-20">{r.symbol}</span>
-                <span className="text-term-heading flex-1 truncate">{r.name}</span>
-                <span className="sub-header">OPEN INTEL →</span>
-              </button>
-            ))}
-          </div>
-        </div>
-      )}
-
-      <div className="flex items-center gap-2 border-t border-term-border pt-4 text-[11px]">
-        <span className="sub-header">TRY:</span>
-        {["AAPL", "MSFT", "NVDA", "TSLA", "GOOGL"].map((s) => (
-          <button key={s} onClick={() => openTab("INTEL", s)}
-            className="px-2 py-0.5 border border-term-border hover:border-term-amber hover:text-term-amber text-term-amber num">
-            {s}
-          </button>
-        ))}
       </div>
     </div>
   );

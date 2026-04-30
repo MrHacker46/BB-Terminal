@@ -1,15 +1,61 @@
 const BASE = "/api/v1";
 
+/**
+ * Custom error class for API errors with status code and optional missing credential info
+ */
 export class ApiError extends Error {
   constructor(public status: number, message: string, public needsKey?: string) {
     super(message);
+    this.name = "ApiError";
   }
+}
+
+/**
+ * Rate limiter to prevent API abuse and respect rate limits
+ */
+class RateLimiter {
+  private requests: number[] = [];
+  private readonly limit: number;
+  private readonly windowMs: number;
+
+  constructor(requestsPerSecond: number = 10) {
+    this.limit = requestsPerSecond;
+    this.windowMs = 1000;
+  }
+
+  async throttle(): Promise<void> {
+    const now = Date.now();
+    // Remove old requests outside the window
+    this.requests = this.requests.filter((time) => now - time < this.windowMs);
+    
+    if (this.requests.length >= this.limit) {
+      const waitTime = this.windowMs - (now - this.requests[0]);
+      if (waitTime > 0) {
+        await new Promise((resolve) => setTimeout(resolve, waitTime));
+      }
+    }
+    
+    this.requests.push(Date.now());
+  }
+}
+
+// Shared rate limiter instance for all API calls
+const rateLimiter = new RateLimiter(10);
+
+interface GetOptions {
+  skipRateLimit?: boolean;
 }
 
 async function get<T>(
   path: string,
-  params: Record<string, string | number | boolean | undefined> = {}
+  params: Record<string, string | number | boolean | undefined> = {},
+  options: GetOptions = {}
 ): Promise<T> {
+  // Apply rate limiting unless explicitly skipped
+  if (!options.skipRateLimit) {
+    await rateLimiter.throttle();
+  }
+
   const qs = new URLSearchParams();
   for (const [k, v] of Object.entries(params)) {
     if (v !== undefined && v !== "") qs.set(k, String(v));
