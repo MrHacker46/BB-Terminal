@@ -1,5 +1,8 @@
 // Rule-based signal classifiers. These are heuristics, not predictions.
 // Each check returns a level (bull/bear/neutral/na) and a one-line interpretation.
+// Thresholds are defined in @/config/thresholds
+
+import { SIGNAL_THRESHOLDS } from "@/config/thresholds";
 
 export type SignalLevel = "bull" | "bear" | "neutral" | "na";
 
@@ -14,63 +17,104 @@ const bear = (label: string, detail?: string): Signal => ({ level: "bear", label
 const neutral = (label: string, detail?: string): Signal => ({ level: "neutral", label, detail });
 const na = (label: string): Signal => ({ level: "na", label });
 
+/**
+ * Price vs Moving Average signal.
+ * @param price - Current price
+ * @param ma - Moving average value
+ * @param name - Label for the MA (e.g., "50d MA")
+ * @returns Signal indicating price position relative to MA
+ */
 export function sigMA(price?: number, ma?: number, name = "50d MA"): Signal {
   if (price == null || ma == null) return na(`${name} n/a`);
   const diff = ((price - ma) / ma) * 100;
   const detail = `${diff >= 0 ? "+" : ""}${diff.toFixed(1)}%`;
-  if (diff >= 2) return bull(`Above ${name}`, detail);
-  if (diff <= -2) return bear(`Below ${name}`, detail);
+  const { bull: bullThreshold, bear: bearThreshold } = SIGNAL_THRESHOLDS.ma;
+  if (diff >= bullThreshold) return bull(`Above ${name}`, detail);
+  if (diff <= bearThreshold) return bear(`Below ${name}`, detail);
   return neutral(`At ${name}`, detail);
 }
 
+/**
+ * 52-week range position signal.
+ * @param price - Current price
+ * @param high - 52-week high
+ * @param low - 52-week low
+ * @returns Signal indicating position within 52w range
+ */
 export function sig52w(price?: number, high?: number, low?: number): Signal {
   if (price == null || high == null || low == null) return na("52w range n/a");
   const fromHigh = ((price - high) / high) * 100;
   const rangePct = ((price - low) / (high - low)) * 100;
   const detail = `${rangePct.toFixed(0)}% of range`;
-  if (fromHigh >= -3) return neutral("At 52w high", detail);
-  if (fromHigh >= -15) return bull("Upper range", detail);
-  if (fromHigh >= -35) return neutral("Mid range", detail);
+  const { atHigh, upperRange, midRange } = SIGNAL_THRESHOLDS.week52;
+  if (fromHigh >= atHigh) return neutral("At 52w high", detail);
+  if (fromHigh >= upperRange) return bull("Upper range", detail);
+  if (fromHigh >= midRange) return neutral("Mid range", detail);
   return bear("Lower range", detail);
 }
 
+/**
+ * P/E ratio valuation signal.
+ * @param pe - Price-to-earnings ratio
+ * @returns Signal indicating valuation level
+ */
 export function sigPE(pe?: number): Signal {
   if (pe == null) return na("P/E n/a");
   if (pe < 0) return bear("Unprofitable (P/E)", `${pe.toFixed(1)}x`);
-  if (pe < 12) return bull("Cheap P/E", `${pe.toFixed(1)}x`);
-  if (pe < 22) return neutral("Fair P/E", `${pe.toFixed(1)}x`);
-  if (pe < 40) return bear("Rich P/E", `${pe.toFixed(1)}x`);
+  const { cheap, fair, rich } = SIGNAL_THRESHOLDS.pe;
+  if (pe < cheap) return bull("Cheap P/E", `${pe.toFixed(1)}x`);
+  if (pe < fair) return neutral("Fair P/E", `${pe.toFixed(1)}x`);
+  if (pe < rich) return bear("Rich P/E", `${pe.toFixed(1)}x`);
   return bear("Very rich P/E", `${pe.toFixed(1)}x`);
 }
 
+/**
+ * Forward P/E signal with earnings trend analysis.
+ * @param fwd - Forward P/E ratio
+ * @param trailing - Trailing P/E ratio for comparison
+ * @returns Signal indicating forward valuation and earnings trend
+ */
 export function sigFwdPE(fwd?: number, trailing?: number): Signal {
   if (fwd == null) return na("Fwd P/E n/a");
   if (fwd < 0) return bear("Fwd earnings negative");
   const base = `${fwd.toFixed(1)}x`;
+  const { improvementThreshold, deteriorationThreshold, low, fair } = SIGNAL_THRESHOLDS.fwdPe;
   if (trailing != null && trailing > 0) {
     const chg = ((fwd - trailing) / trailing) * 100;
-    if (chg < -15) return bull("Fwd P/E improving", `${base} (earnings rising)`);
-    if (chg > 15) return bear("Fwd P/E rising", `${base} (earnings falling)`);
+    if (chg < improvementThreshold) return bull("Fwd P/E improving", `${base} (earnings rising)`);
+    if (chg > deteriorationThreshold) return bear("Fwd P/E rising", `${base} (earnings falling)`);
   }
-  if (fwd < 15) return bull("Low Fwd P/E", base);
-  if (fwd < 25) return neutral("Fair Fwd P/E", base);
+  if (fwd < low) return bull("Low Fwd P/E", base);
+  if (fwd < fair) return neutral("Fair Fwd P/E", base);
   return bear("Rich Fwd P/E", base);
 }
 
+/**
+ * EV/EBITDA valuation signal.
+ * @param ev - Enterprise Value to EBITDA ratio
+ * @returns Signal indicating valuation level
+ */
 export function sigEvEbitda(ev?: number): Signal {
   if (ev == null) return na("EV/EBITDA n/a");
   if (ev < 0) return bear("EBITDA negative");
-  if (ev < 10) return bull("Cheap EV/EBITDA", `${ev.toFixed(1)}x`);
-  if (ev < 18) return neutral("Fair EV/EBITDA", `${ev.toFixed(1)}x`);
+  const { cheap, fair } = SIGNAL_THRESHOLDS.evEbitda;
+  if (ev < cheap) return bull("Cheap EV/EBITDA", `${ev.toFixed(1)}x`);
+  if (ev < fair) return neutral("Fair EV/EBITDA", `${ev.toFixed(1)}x`);
   return bear("Rich EV/EBITDA", `${ev.toFixed(1)}x`);
 }
 
+/**
+ * Profit margin signal.
+ * @param margin - Margin as decimal (e.g., 0.15 for 15%)
+ * @param kind - Type of margin: gross, operating, or net
+ * @returns Signal indicating margin health
+ */
 export function sigMargin(margin?: number, kind: "gross" | "op" | "net" = "op"): Signal {
   if (margin == null) return na(`${kind} margin n/a`);
   const pct = margin * 100;
   const label = kind === "gross" ? "Gross margin" : kind === "op" ? "Operating margin" : "Net margin";
   const detail = `${pct.toFixed(1)}%`;
-  const thresholds = { gross: [20, 40], op: [8, 18], net: [5, 12] } as const;
+  const thresholds = SIGNAL_THRESHOLDS.margin;
   const [low, hi] = thresholds[kind];
   if (pct >= hi) return bull(`${label} strong`, detail);
   if (pct >= low) return neutral(`${label} average`, detail);
@@ -78,54 +122,87 @@ export function sigMargin(margin?: number, kind: "gross" | "op" | "net" = "op"):
   return bear(`${label} negative`, detail);
 }
 
+/**
+ * Revenue or earnings growth signal.
+ * @param rate - Growth rate as decimal (e.g., 0.10 for 10%)
+ * @param what - What is growing (Revenue, Earnings, etc.)
+ * @returns Signal indicating growth trajectory
+ */
 export function sigGrowth(rate?: number, what = "Revenue"): Signal {
   if (rate == null) return na(`${what} growth n/a`);
   const pct = rate * 100;
   const detail = `${pct >= 0 ? "+" : ""}${pct.toFixed(1)}% YoY`;
-  if (pct >= 15) return bull(`${what} accelerating`, detail);
-  if (pct >= 5) return bull(`${what} growing`, detail);
-  if (pct >= 0) return neutral(`${what} flat`, detail);
-  if (pct > -10) return bear(`${what} declining`, detail);
+  const { accelerating, growing, flat, declining } = SIGNAL_THRESHOLDS.growth;
+  if (pct >= accelerating) return bull(`${what} accelerating`, detail);
+  if (pct >= growing) return bull(`${what} growing`, detail);
+  if (pct >= flat) return neutral(`${what} flat`, detail);
+  if (pct > declining) return bear(`${what} declining`, detail);
   return bear(`${what} shrinking`, detail);
 }
 
+/**
+ * Analyst price target upside signal.
+ * @param current - Current stock price
+ * @param target - Consensus analyst target price
+ * @returns Signal indicating upside potential
+ */
 export function sigAnalystUpside(current?: number, target?: number): Signal {
   if (current == null || target == null) return na("Analyst target n/a");
   const up = ((target - current) / current) * 100;
   const detail = `${up >= 0 ? "+" : ""}${up.toFixed(1)}% to target`;
-  if (up >= 15) return bull("Bullish analyst target", detail);
+  if (up >= SIGNAL_THRESHOLDS.analyst.bullish) return bull("Bullish analyst target", detail);
   if (up >= 0) return neutral("Target near price", detail);
   return bear("Target below price", detail);
 }
 
+/**
+ * Analyst recommendation signal.
+ * @param rec - Recommendation text (e.g., "Strong Buy")
+ * @param score - Numeric score (1=strong buy, 5=sell)
+ * @returns Signal indicating analyst consensus
+ */
 export function sigAnalystRec(rec?: string, score?: number): Signal {
   if (!rec) return na("No analyst coverage");
   const up = rec.toUpperCase();
   const s = score ?? 3;
   const detail = `score ${s.toFixed(2)}/5 (1=strong buy)`;
-  if (/STRONG.BUY/.test(up) || s <= 1.8) return bull("Strong buy consensus", detail);
-  if (/BUY/.test(up) || s <= 2.5) return bull("Buy consensus", detail);
-  if (/HOLD|NEUTRAL/.test(up) || s <= 3.5) return neutral("Hold consensus", detail);
+  const { strongBuy, buy, hold } = SIGNAL_THRESHOLDS.analystScore;
+  if (/STRONG.BUY/.test(up) || s <= strongBuy) return bull("Strong buy consensus", detail);
+  if (/BUY/.test(up) || s <= buy) return bull("Buy consensus", detail);
+  if (/HOLD|NEUTRAL/.test(up) || s <= hold) return neutral("Hold consensus", detail);
   return bear("Sell/underperform", detail);
 }
 
+/**
+ * Debt-to-equity leverage signal.
+ * @param de - Debt-to-equity ratio
+ * @returns Signal indicating leverage level
+ */
 export function sigDebtEquity(de?: number): Signal {
   if (de == null) return na("D/E n/a");
   const detail = `${de.toFixed(2)}`;
-  if (de < 0.5) return bull("Low leverage", detail);
-  if (de < 1.5) return neutral("Moderate leverage", detail);
-  if (de < 3) return bear("High leverage", detail);
+  const { low, moderate, high } = SIGNAL_THRESHOLDS.debtEquity;
+  if (de < low) return bull("Low leverage", detail);
+  if (de < moderate) return neutral("Moderate leverage", detail);
+  if (de < high) return bear("High leverage", detail);
   return bear("Very high leverage", detail);
 }
 
+/**
+ * Dividend yield and payout sustainability signal.
+ * @param yieldDec - Dividend yield as decimal (e.g., 0.03 for 3%)
+ * @param payout - Payout ratio as decimal
+ * @returns Signal indicating dividend attractiveness and safety
+ */
 export function sigDividend(yieldDec?: number, payout?: number): Signal {
   if (yieldDec == null || yieldDec === 0) return neutral("No dividend");
   const y = yieldDec * 100;
   const yLabel = `${y.toFixed(2)}% yield`;
+  const { stretched, high } = SIGNAL_THRESHOLDS.dividend;
   if (payout != null) {
     const p = payout * 100;
-    if (p > 90) return bear("Stretched payout", `${yLabel} · ${p.toFixed(0)}% payout`);
-    if (p > 60) return neutral("High payout", `${yLabel} · ${p.toFixed(0)}% payout`);
+    if (p > stretched * 100) return bear("Stretched payout", `${yLabel} · ${p.toFixed(0)}% payout`);
+    if (p > high * 100) return neutral("High payout", `${yLabel} · ${p.toFixed(0)}% payout`);
     if (p > 0) return bull("Healthy payout", `${yLabel} · ${p.toFixed(0)}% payout`);
   }
   return neutral(yLabel);
@@ -140,15 +217,21 @@ export interface ScoreTally {
   verdict: "Bullish" | "Bearish" | "Mixed" | "Sparse";
 }
 
+/**
+ * Tally signals into a score summary.
+ * @param signals - Array of signals to tally
+ * @returns ScoreTally with counts and verdict
+ */
 export function tally(signals: Signal[]): ScoreTally {
   const counts = { bull: 0, bear: 0, neutral: 0, na: 0 };
   for (const s of signals) counts[s.level]++;
   const informative = signals.length - counts.na;
   const net = counts.bull - counts.bear;
   let verdict: ScoreTally["verdict"] = "Mixed";
-  if (informative < 3) verdict = "Sparse";
-  else if (net >= Math.max(2, Math.ceil(informative * 0.4))) verdict = "Bullish";
-  else if (net <= -Math.max(2, Math.ceil(informative * 0.4))) verdict = "Bearish";
+  const { minInformative, bullishNetRatio, bearishNetRatio, minNetAbsolute } = SIGNAL_THRESHOLDS.verdict;
+  if (informative < minInformative) verdict = "Sparse";
+  else if (net >= Math.max(minNetAbsolute, Math.ceil(informative * bullishNetRatio))) verdict = "Bullish";
+  else if (net <= -Math.max(minNetAbsolute, Math.ceil(informative * bearishNetRatio))) verdict = "Bearish";
   return { ...counts, net, verdict };
 }
 
